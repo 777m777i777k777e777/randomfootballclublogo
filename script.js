@@ -179,45 +179,79 @@ function setupFeedback() {
     const closeBtn = document.querySelector('.close');
     const form = document.getElementById('feedbackForm');
     const status = document.getElementById('feedbackStatus');
+    const message = document.getElementById('feedbackText');
+    const sendButton = document.getElementById('sendFeedback');
+    const background = document.querySelectorAll('body > button, body > .site, body > .history-dots');
+    let dialogSession = 0;
+    let sending = false;
+    let closeTimer;
 
     const closeModal = () => {
         modal.hidden = true;
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
         status.textContent = '';
+        background.forEach((element) => { element.inert = false; });
         btn.focus();
     };
     btn.addEventListener('click', () => {
+        dialogSession++;
         document.getElementById('feedbackClub').value = currentClub ? `${currentClub.clubName} (ID: ${currentClub.clubId})` : 'No club selected';
         modal.hidden = false;
-        document.getElementById('feedbackText').focus();
+        background.forEach((element) => { element.inert = true; });
+        message.focus();
     });
     closeBtn.addEventListener('click', closeModal);
     modal.addEventListener('click', (e) => {
         if (e.target === modal) closeModal();
     });
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !modal.hidden) closeModal();
+    modal.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeModal();
+        if (event.key !== 'Tab') return;
+
+        if (event.shiftKey && event.target === closeBtn) {
+            event.preventDefault();
+            sendButton.focus();
+        } else if (!event.shiftKey && event.target === sendButton) {
+            event.preventDefault();
+            closeBtn.focus();
+        }
     });
 
-    form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const formData = new FormData(form);
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (sending || closeTimer !== undefined) return;
+
+        const session = dialogSession;
+        const isCurrentSession = () => !modal.hidden && session === dialogSession;
+        sending = true;
+        sendButton.setAttribute('aria-disabled', 'true');
+        message.readOnly = true;
+        status.textContent = '';
         try {
             const response = await fetch(form.action, {
                 method: 'POST',
-                body: formData,
-                headers: { 'Accept': 'application/json' }
+                body: new FormData(form),
+                headers: { Accept: 'application/json' },
+                signal: AbortSignal.timeout(15000)
             });
-            if (response.ok) {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+            form.reset();
+            if (isCurrentSession()) {
                 status.textContent = 'Thanks! Report sent.';
                 status.style.color = '#4CAF50';
-                form.reset();
-                setTimeout(closeModal, 1500);
-            } else {
-                throw new Error('Failed');
+                closeTimer = setTimeout(closeModal, 1500);
             }
-        } catch (error) {
-            status.textContent = 'Error. Please try again.';
-            status.style.color = '#ff4444';
+        } catch {
+            if (isCurrentSession()) {
+                status.textContent = 'Error. Please try again.';
+                status.style.color = '#ff4444';
+            }
+        } finally {
+            sending = false;
+            message.readOnly = false;
+            sendButton.removeAttribute('aria-disabled');
         }
     });
 }
@@ -237,6 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('backButton').addEventListener('click', goBack);
     
     document.addEventListener('keydown', (event) => {
+        if (!document.getElementById('feedbackModal').hidden || event.target.closest('#feedbackModal')) return;
         if (event.code === 'Space' && !event.target.matches('input, textarea, button')) {
             event.preventDefault();
             if (!isLoading && !button.disabled) showRandomClub();
