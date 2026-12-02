@@ -37,14 +37,14 @@
     <div class="site">
         <h1>Random Football Club Logo</h1>
         
-        <div id="result" class="result" style="display: none;">
+        <div id="result" class="result" hidden>
             <div class="logo-wrapper">
                 <img id="clubLogo" alt="" width="300" height="300" decoding="async">
             </div>
             <p id="clubName"></p>
         </div>
         
-        <button id="randomButton">GO</button>
+        <button id="randomButton" disabled>GO</button>
     </div>
 
     <div id="historyDots" class="history-dots" aria-label="Recently viewed clubs"></div>
@@ -66,6 +66,6 @@
 
     <noscript><p class="noscript">JavaScript is required to show random club logos.</p></noscript>
 
-    <script src="script.js?v=2"></script>
+    <script src="script.js?v=3"></script>
 </body>
 </html>
