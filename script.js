@@ -4,6 +4,8 @@
 const LOGO_EXTENSION = 'png';
 const LOGOS_FOLDER_PATH = 'https://pub-e180267a78614921b022128e601edd36.r2.dev/';
 const DATA_FILE = 'logos_clean.json';
+const HISTORY_LIMIT = 500;
+const LOGO_TIMEOUT = 15000;
 
 // ==========================================
 // STATE
@@ -14,6 +16,7 @@ let isLoading = true;
 const history = [];
 let historyIndex = -1;
 let currentClub = null;
+let logoTimeout;
 
 // ==========================================
 // DATA LOADING
@@ -24,7 +27,11 @@ async function loadData() {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         
         logosData = await response.json();
+        if (!logosData || typeof logosData !== 'object' || Array.isArray(logosData)) {
+            throw new Error('Invalid club catalog');
+        }
         availableIds = Object.keys(logosData);
+        if (!availableIds.length) throw new Error('Empty club catalog');
         
         const button = document.getElementById('randomButton');
         button.disabled = false;
@@ -35,7 +42,7 @@ async function loadData() {
         button.disabled = true;
         button.textContent = 'ERROR';
         document.getElementById('clubName').textContent = 'Error loading data';
-        document.getElementById('result').style.display = 'block';
+        document.getElementById('result').hidden = false;
         isLoading = false;
     }
 }
@@ -45,7 +52,7 @@ async function loadData() {
 // ==========================================
 function getClubName(id) {
     const name = logosData[id.toString()];
-    return (name && name.trim()) ? name : `Club #${id}`;
+    return (typeof name === 'string' && name.trim()) ? name : `Club #${id}`;
 }
 
 function buildLogoUrl(clubId) {
@@ -56,26 +63,41 @@ function buildLogoUrl(clubId) {
 // DISPLAY CLUB
 // ==========================================
 function showClubById(clubId, clubName) {
-    const img = document.getElementById('clubLogo');
+    const previousImage = document.getElementById('clubLogo');
+    const img = document.createElement('img');
     const nameEl = document.getElementById('clubName');
     const resultDiv = document.getElementById('result');
-    
+
     currentClub = { clubId, clubName };
     nameEl.textContent = clubName;
+    img.id = previousImage.id;
+    img.width = Number(previousImage.getAttribute('width'));
+    img.height = Number(previousImage.getAttribute('height'));
+    img.decoding = previousImage.decoding;
     img.alt = `${clubName} football club logo`;
     img.style.opacity = '0';
+
+    clearTimeout(logoTimeout);
+    let settled = false;
+    const finish = (loaded) => {
+        if (settled || !img.isConnected) return;
+        settled = true;
+        clearTimeout(logoTimeout);
+        if (loaded) {
+            img.style.opacity = '1';
+        } else {
+            img.removeAttribute('src');
+            img.alt = '';
+            nameEl.textContent = `${clubName} (image missing)`;
+        }
+    };
+    img.addEventListener('load', () => finish(true), { once: true });
+    img.addEventListener('error', () => finish(false), { once: true });
+
+    previousImage.replaceWith(img);
+    resultDiv.hidden = false;
+    logoTimeout = setTimeout(() => finish(false), LOGO_TIMEOUT);
     img.src = buildLogoUrl(clubId);
-    
-    img.onload = () => {
-        img.style.opacity = '1';
-        resultDiv.style.display = 'block';
-    };
-    
-    img.onerror = () => {
-        img.style.opacity = '0';
-        nameEl.textContent = `${clubName} (image missing)`;
-        resultDiv.style.display = 'block';
-    };
 }
 
 // ==========================================
@@ -85,16 +107,19 @@ function showRandomClub() {
     if (isLoading) return;
     if (availableIds.length === 0) return;
     
-    let clubId;
-    do {
-        clubId = availableIds[Math.floor(Math.random() * availableIds.length)];
-    } while (availableIds.length > 1 && currentClub && clubId === currentClub.clubId);
+    const currentIndex = currentClub && availableIds.length > 1
+        ? availableIds.indexOf(currentClub.clubId)
+        : -1;
+    let nextIndex = Math.floor(Math.random() * (availableIds.length - Number(currentIndex >= 0)));
+    if (currentIndex >= 0 && nextIndex >= currentIndex) nextIndex++;
+    const clubId = availableIds[nextIndex];
     const clubName = getClubName(clubId);
     
     showClubById(clubId, clubName);
     
     if (historyIndex < history.length - 1) history.splice(historyIndex + 1);
     history.push({ clubId, clubName });
+    if (history.length > HISTORY_LIMIT) history.shift();
     historyIndex = history.length - 1;
     updateBackButton();
     updateHistoryDots();
@@ -154,45 +179,79 @@ function setupFeedback() {
     const closeBtn = document.querySelector('.close');
     const form = document.getElementById('feedbackForm');
     const status = document.getElementById('feedbackStatus');
+    const message = document.getElementById('feedbackText');
+    const sendButton = document.getElementById('sendFeedback');
+    const background = document.querySelectorAll('body > button, body > .site, body > .history-dots');
+    let dialogSession = 0;
+    let sending = false;
+    let closeTimer;
 
     const closeModal = () => {
         modal.hidden = true;
+        clearTimeout(closeTimer);
+        closeTimer = undefined;
         status.textContent = '';
+        background.forEach((element) => { element.inert = false; });
         btn.focus();
     };
     btn.addEventListener('click', () => {
+        dialogSession++;
         document.getElementById('feedbackClub').value = currentClub ? `${currentClub.clubName} (ID: ${currentClub.clubId})` : 'No club selected';
         modal.hidden = false;
-        document.getElementById('feedbackText').focus();
+        background.forEach((element) => { element.inert = true; });
+        message.focus();
     });
     closeBtn.addEventListener('click', closeModal);
     modal.addEventListener('click', (e) => {
         if (e.target === modal) closeModal();
     });
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !modal.hidden) closeModal();
+    modal.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') closeModal();
+        if (event.key !== 'Tab') return;
+
+        if (event.shiftKey && event.target === closeBtn) {
+            event.preventDefault();
+            sendButton.focus();
+        } else if (!event.shiftKey && event.target === sendButton) {
+            event.preventDefault();
+            closeBtn.focus();
+        }
     });
 
-    form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const formData = new FormData(form);
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        if (sending || closeTimer !== undefined) return;
+
+        const session = dialogSession;
+        const isCurrentSession = () => !modal.hidden && session === dialogSession;
+        sending = true;
+        sendButton.setAttribute('aria-disabled', 'true');
+        message.readOnly = true;
+        status.textContent = '';
         try {
             const response = await fetch(form.action, {
                 method: 'POST',
-                body: formData,
-                headers: { 'Accept': 'application/json' }
+                body: new FormData(form),
+                headers: { Accept: 'application/json' },
+                signal: AbortSignal.timeout(15000)
             });
-            if (response.ok) {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+            form.reset();
+            if (isCurrentSession()) {
                 status.textContent = 'Thanks! Report sent.';
                 status.style.color = '#4CAF50';
-                form.reset();
-                setTimeout(closeModal, 1500);
-            } else {
-                throw new Error('Failed');
+                closeTimer = setTimeout(closeModal, 1500);
             }
-        } catch (error) {
-            status.textContent = 'Error. Please try again.';
-            status.style.color = '#ff4444';
+        } catch {
+            if (isCurrentSession()) {
+                status.textContent = 'Error. Please try again.';
+                status.style.color = '#ff4444';
+            }
+        } finally {
+            sending = false;
+            message.readOnly = false;
+            sendButton.removeAttribute('aria-disabled');
         }
     });
 }
@@ -212,6 +271,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('backButton').addEventListener('click', goBack);
     
     document.addEventListener('keydown', (event) => {
+        if (!document.getElementById('feedbackModal').hidden || event.target.closest('#feedbackModal')) return;
         if (event.code === 'Space' && !event.target.matches('input, textarea, button')) {
             event.preventDefault();
             if (!isLoading && !button.disabled) showRandomClub();
